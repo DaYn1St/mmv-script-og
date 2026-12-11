@@ -7,7 +7,7 @@ local State = {
     AutoPing = true, Prediction = 3.0, AutoGrab = false, AntiFling = false,
     WalkSpeed = 16, JumpPower = 50, SpeedGlitch = false,
     Stretch = false, StretchAmount = 0.75,
-    ShootSpin = 65
+    ShootSpin = 65, MenuScale = 1.0, NotifScale = 1.0, PillScale = 1.0
 }
 
 local Theme = {
@@ -83,7 +83,6 @@ local function IsInFOV(target)
     local center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
     return (center - Vector2.new(pos.X, pos.Y)).Magnitude <= State.FOVSize
 end
-
 local function DrawShotBeam(p1, p2)
     local dist = (p2 - p1).Magnitude
     if dist < 0.5 then return end
@@ -194,7 +193,6 @@ local function Make(cls, props, parent)
     return o
 end
 
--- Универсальный тач/мышь драггер для Delta и ПК
 local function MakeDraggable(frame, handle)
     handle = handle or frame
     local dragging, dragStart, startPos = false, nil, nil
@@ -221,7 +219,11 @@ local function Notify(titleTxt, bodyTxt)
     if not gui or not gui.Parent then return end
     notifStack += 1
     local slot = notifStack
-    local card = Make("Frame", {Size = UDim2.new(0, 255, 0, 56), Position = UDim2.new(1, 20, 1, -(70 * slot)), BackgroundColor3 = Color3.fromRGB(12, 14, 13), BackgroundTransparency = 0.08, ZIndex = 60}, gui)
+    local sc = State.NotifScale
+    local w = math.floor(255 * sc)
+    local stepY = math.floor(70 * sc) * slot
+    local card = Make("Frame", {Size = UDim2.new(0, 255, 0, 56), Position = UDim2.new(1, 20, 1, -stepY), BackgroundColor3 = Color3.fromRGB(12, 14, 13), BackgroundTransparency = 0.08, ZIndex = 60}, gui)
+    Make("UIScale", {Scale = sc}, card)
     Make("UICorner", {CornerRadius = UDim.new(0, 11)}, card)
     Make("UIStroke", {Color = Theme.Stroke, Thickness = 1.6, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, card)
     local bar = Make("Frame", {Size = UDim2.new(0, 4, 1, -12), Position = UDim2.new(0, 6, 0, 6), BackgroundColor3 = Theme.Bright, ZIndex = 61}, card)
@@ -230,10 +232,10 @@ local function Notify(titleTxt, bodyTxt)
     Make("TextLabel", {Size = UDim2.new(1, -62, 0, 18), Position = UDim2.new(0, 56, 0, 8), BackgroundTransparency = 1, Text = titleTxt, TextColor3 = Theme.Bright, Font = Enum.Font.GothamBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 61}, card)
     Make("TextLabel", {Size = UDim2.new(1, -62, 0, 18), Position = UDim2.new(0, 56, 0, 27), BackgroundTransparency = 1, Text = bodyTxt, TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamSemibold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 61}, card)
 
-    Tween:Create(card, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Position = UDim2.new(1, -268, 1, -(70 * slot))}):Play()
+    Tween:Create(card, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Position = UDim2.new(1, -(w + 14), 1, -stepY)}):Play()
     task.delay(3, function()
         if card and card.Parent then
-            local tw = Tween:Create(card, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Position = UDim2.new(1, 20, 1, -(70 * slot))})
+            local tw = Tween:Create(card, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Position = UDim2.new(1, 20, 1, -stepY)})
             tw:Play()
             tw.Completed:Wait()
             card:Destroy()
@@ -241,8 +243,8 @@ local function Notify(titleTxt, bodyTxt)
         notifStack = math.max(0, notifStack - 1)
     end)
 end
-
 local miniPill = Make("Frame", {Size = UDim2.new(0, 192, 0, 42), Position = UDim2.new(0.5, -96, 0, 14), BackgroundColor3 = Color3.fromRGB(10, 12, 11), BackgroundTransparency = 0.1, Visible = false, Active = true, ZIndex = 40}, gui)
+local pillScaleObj = Make("UIScale", {Scale = State.PillScale}, miniPill)
 Make("UICorner", {CornerRadius = UDim.new(1, 0)}, miniPill)
 local mpStroke = Make("UIStroke", {Color = Theme.Main, Thickness = 1.8, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, miniPill)
 local wLbl = Make("TextLabel", {Size = UDim2.new(0, 42, 1, 0), Position = UDim2.new(0, 4, 0, 0), BackgroundTransparency = 1, Text = "W", TextColor3 = Theme.Bright, Font = Enum.Font.GothamBlack, TextSize = 18, Active = true, ZIndex = 41}, miniPill)
@@ -254,6 +256,7 @@ Make("ImageLabel", {Size = UDim2.new(0, 22, 0, 22), Position = UDim2.new(0, 4, 0
 Make("TextLabel", {Size = UDim2.new(1, -32, 1, 0), Position = UDim2.new(0, 30, 0, 0), BackgroundTransparency = 1, Text = "ZelenkaMMV", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 41}, openBtn)
 
 local main = Make("Frame", {Size = UDim2.new(0, 490, 0, 315), Position = UDim2.new(0.5, -245, 0.5, -157), BackgroundColor3 = Color3.fromRGB(8, 10, 9), BackgroundTransparency = 0.18, Active = true}, gui)
+local mainScaleObj = Make("UIScale", {Scale = State.MenuScale}, main)
 Make("UICorner", {CornerRadius = UDim.new(0, 16)}, main)
 local mainStroke = Make("UIStroke", {Color = Theme.Stroke, Thickness = 2, Transparency = 0.2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, main)
 local topDrag = Make("Frame", {Size = UDim2.new(1, -85, 0, 42), BackgroundTransparency = 1, Active = true}, main)
@@ -396,11 +399,109 @@ local function Slider(p, txt, subTxt, minV, maxV, defV, isFloat, fmtFn, cb)
         fill.Size, knob.Position, vLbl.Text = UDim2.new(pct, 0, 1, 0), UDim2.new(pct, 0, 0.5, 0), fmtFn(v)
         cb(v)
     end
-    local drag = false
-    local function upd(x) setVal(minV + (maxV - minV) * math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)) end
-    hit.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag = true upd(i.Position.X) end end)
-    UIS.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag = false end end)
-    UIS.InputChanged:Connect(function(i) if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then upd(i.Position.X) end end)
+    local drag, startX, startW = false, 0, 1
+    local function upd(x) setVal(minV + (maxV - minV) * math.clamp((x - startX) / startW, 0, 1)) end
+    hit.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            drag = true
+            startX = bar.AbsolutePosition.X
+            startW = math.max(bar.AbsoluteSize.X, 1)
+            upd(i.Position.X)
+        end
+    end)
+    UIS.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag = false end
+    end)
+    UIS.InputChanged:Connect(function(i)
+        if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then upd(i.Position.X) end
+    end)
+    OnTheme(function() vLbl.TextColor3, fill.BackgroundColor3, knob.BackgroundColor3 = Theme.Bright, Theme.Main, Theme.Bright end)
+    return setVal
+end
+local function Section(p, txt)
+    local f = Make("Frame", {Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1}, p)
+    local l1 = Make("Frame", {Size = UDim2.new(0, 10, 0, 1), Position = UDim2.new(0, 0, 0.5, 0), BackgroundColor3 = Theme.Stroke, BackgroundTransparency = 0.5, BorderSizePixel = 0}, f)
+    local l = Make("TextLabel", {Size = UDim2.new(0, 0, 1, 0), AutomaticSize = Enum.AutomaticSize.X, Position = UDim2.new(0, 15, 0, 0), BackgroundTransparency = 1, Text = txt, TextColor3 = Theme.Main, Font = Enum.Font.ArialBold, TextSize = 11}, f)
+    local line = Make("Frame", {Size = UDim2.new(1, -95, 0, 1), Position = UDim2.new(0, 90, 0.5, 0), BackgroundColor3 = Theme.Stroke, BackgroundTransparency = 0.5, BorderSizePixel = 0}, f)
+    task.defer(function() local w = l.AbsoluteSize.X line.Position = UDim2.new(0, 20 + w, 0.5, 0) line.Size = UDim2.new(1, -(22 + w), 0, 1) end)
+    OnTheme(function() l1.BackgroundColor3, l.TextColor3, line.BackgroundColor3 = Theme.Stroke, Theme.Main, Theme.Stroke end)
+end
+
+local function Toggle(p, txt, subTxt, def, cb)
+    local h = (subTxt and subTxt ~= "") and 40 or 32
+    local r = Make("TextButton", {Size = UDim2.new(1, 0, 0, h), BackgroundColor3 = Color3.fromRGB(16, 19, 17), BackgroundTransparency = 0.2, Text = "", AutoButtonColor = false}, p)
+    Make("UICorner", {CornerRadius = UDim.new(0, 8)}, r)
+    local st = Make("UIStroke", {Color = def and Theme.Stroke or Color3.fromRGB(55, 62, 58), Thickness = 1, Transparency = def and 0.25 or 0.4, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, r)
+    Make("TextLabel", {Size = UDim2.new(1, -60, 0, 15), Position = UDim2.new(0, 10, 0, (subTxt and subTxt ~= "") and 5 or 8), BackgroundTransparency = 1, Text = txt, TextColor3 = Color3.fromRGB(240, 245, 240), Font = Enum.Font.ArialBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left}, r)
+    if subTxt and subTxt ~= "" then
+        Make("TextLabel", {Size = UDim2.new(1, -60, 0, 12), Position = UDim2.new(0, 10, 0, 22), BackgroundTransparency = 1, Text = subTxt, TextColor3 = Color3.fromRGB(115, 125, 120), Font = Enum.Font.Arial, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd}, r)
+    end
+    local pill = Make("Frame", {Size = UDim2.new(0, 36, 0, 18), Position = UDim2.new(1, -10, 0.5, 0), AnchorPoint = Vector2.new(1, 0.5), BackgroundColor3 = def and Theme.Main or Color3.fromRGB(48, 52, 50)}, r)
+    Make("UICorner", {CornerRadius = UDim.new(1, 0)}, pill)
+    local dot = Make("Frame", {Size = UDim2.new(0, 14, 0, 14), Position = def and UDim2.new(1, -16, 0.5, 0) or UDim2.new(0, 2, 0.5, 0), AnchorPoint = Vector2.new(0, 0.5), BackgroundColor3 = Color3.new(1, 1, 1)}, pill)
+    Make("UICorner", {CornerRadius = UDim.new(1, 0)}, dot)
+    local on = def
+    r.MouseButton1Click:Connect(function()
+        on = not on
+        Tween:Create(pill, TweenInfo.new(0.15), {BackgroundColor3 = on and Theme.Main or Color3.fromRGB(48, 52, 50)}):Play()
+        Tween:Create(dot, TweenInfo.new(0.15), {Position = on and UDim2.new(1, -16, 0.5, 0) or UDim2.new(0, 2, 0.5, 0)}):Play()
+        st.Color = on and Theme.Stroke or Color3.fromRGB(55, 62, 58)
+        st.Transparency = on and 0.25 or 0.4
+        cb(on)
+    end)
+    OnTheme(function() if on then pill.BackgroundColor3, st.Color = Theme.Main, Theme.Stroke end end)
+    return r
+end
+
+local function BtnRow(p, txt, subTxt, btxt, cb)
+    local r = Make("Frame", {Size = UDim2.new(1, 0, 0, 38), BackgroundColor3 = Color3.fromRGB(16, 19, 17), BackgroundTransparency = 0.2}, p)
+    Make("UICorner", {CornerRadius = UDim.new(0, 8)}, r)
+    Make("UIStroke", {Color = Color3.fromRGB(55, 62, 58), Thickness = 1, Transparency = 0.4, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, r)
+    Make("TextLabel", {Size = UDim2.new(1, -76, 0, 15), Position = UDim2.new(0, 10, 0, 5), BackgroundTransparency = 1, Text = txt, TextColor3 = Color3.fromRGB(240, 245, 240), Font = Enum.Font.ArialBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left}, r)
+    Make("TextLabel", {Size = UDim2.new(1, -76, 0, 11), Position = UDim2.new(0, 10, 0, 21), BackgroundTransparency = 1, Text = subTxt, TextColor3 = Color3.fromRGB(115, 125, 120), Font = Enum.Font.Arial, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left}, r)
+    local b = Make("TextButton", {Size = UDim2.new(0, 54, 0, 22), Position = UDim2.new(1, -8, 0.5, 0), AnchorPoint = Vector2.new(1, 0.5), BackgroundColor3 = Theme.Main, Text = btxt, TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.ArialBold, TextSize = 11}, r)
+    Make("UICorner", {CornerRadius = UDim.new(0, 6)}, b)
+    b.MouseButton1Click:Connect(cb)
+    OnTheme(function() b.BackgroundColor3 = Theme.Main end)
+end
+
+local function Slider(p, txt, subTxt, minV, maxV, defV, isFloat, fmtFn, cb)
+    local box = Make("Frame", {Size = UDim2.new(1, 0, 0, 48), BackgroundColor3 = Color3.fromRGB(16, 19, 17), BackgroundTransparency = 0.2}, p)
+    Make("UICorner", {CornerRadius = UDim.new(0, 8)}, box)
+    Make("UIStroke", {Color = Color3.fromRGB(55, 62, 58), Thickness = 1, Transparency = 0.4, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, box)
+    Make("TextLabel", {Size = UDim2.new(0.6, 0, 0, 15), Position = UDim2.new(0, 10, 0, 5), BackgroundTransparency = 1, Text = txt, TextColor3 = Color3.fromRGB(240, 245, 240), Font = Enum.Font.ArialBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left}, box)
+    local vLbl = Make("TextLabel", {Size = UDim2.new(0.36, 0, 0, 15), Position = UDim2.new(0.61, 0, 0, 5), BackgroundTransparency = 1, Text = fmtFn(defV), TextColor3 = Theme.Bright, Font = Enum.Font.ArialBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Right}, box)
+    Make("TextLabel", {Size = UDim2.new(1, -20, 0, 11), Position = UDim2.new(0, 10, 0, 20), BackgroundTransparency = 1, Text = subTxt, TextColor3 = Color3.fromRGB(115, 125, 120), Font = Enum.Font.Arial, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left}, box)
+    local bar = Make("Frame", {Size = UDim2.new(1, -20, 0, 5), Position = UDim2.new(0, 10, 1, -11), BackgroundColor3 = Color3.fromRGB(38, 42, 40)}, box)
+    Make("UICorner", {CornerRadius = UDim.new(1, 0)}, bar)
+    local fill = Make("Frame", {Size = UDim2.new((defV - minV) / (maxV - minV), 0, 1, 0), BackgroundColor3 = Theme.Main}, bar)
+    Make("UICorner", {CornerRadius = UDim.new(1, 0)}, fill)
+    local knob = Make("Frame", {Size = UDim2.new(0, 13, 0, 13), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new((defV - minV) / (maxV - minV), 0, 0.5, 0), BackgroundColor3 = Theme.Bright}, bar)
+    Make("UICorner", {CornerRadius = UDim.new(1, 0)}, knob)
+    local hit = Make("TextButton", {Size = UDim2.new(1, 0, 1, 20), Position = UDim2.new(0, 0, 0.5, -10), BackgroundTransparency = 1, Text = ""}, bar)
+    local function setVal(v)
+        v = isFloat and (math.floor(v * 100 + 0.5) / 100) or math.floor(v + 0.5)
+        v = math.clamp(v, minV, maxV)
+        local pct = (v - minV) / (maxV - minV)
+        fill.Size, knob.Position, vLbl.Text = UDim2.new(pct, 0, 1, 0), UDim2.new(pct, 0, 0.5, 0), fmtFn(v)
+        cb(v)
+    end
+    local drag, startX, startW = false, 0, 1
+    local function upd(x) setVal(minV + (maxV - minV) * math.clamp((x - startX) / startW, 0, 1)) end
+    hit.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            drag = true
+            startX = bar.AbsolutePosition.X
+            startW = math.max(bar.AbsoluteSize.X, 1)
+            upd(i.Position.X)
+        end
+    end)
+    UIS.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag = false end
+    end)
+    UIS.InputChanged:Connect(function(i)
+        if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then upd(i.Position.X) end
+    end)
     OnTheme(function() vLbl.TextColor3, fill.BackgroundColor3, knob.BackgroundColor3 = Theme.Bright, Theme.Main, Theme.Bright end)
     return setVal
 end
@@ -423,7 +524,7 @@ Make("UIGridLayout", {CellSize = UDim2.new(0.23, 0, 0, 28), CellPadding = UDim2.
 Make("TextLabel", {Size = UDim2.new(1, 0, 0, 16), Position = UDim2.new(0, 0, 1, -20), BackgroundTransparency = 1, Text = "Hold 1.5s to open | X to close", TextColor3 = Color3.fromRGB(130, 140, 135), Font = Enum.Font.Gotham, TextSize = 9, ZIndex = 51}, ep)
 OnTheme(function() epStroke.Color, epTitle.TextColor3, epFill.BackgroundColor3 = Theme.Main, Theme.Bright, Theme.Main end)
 
-local curEdit, epDrag = nil, false
+local curEdit, epDrag, epStartX, epStartW = nil, false, 0, 1
 local BtnColors = {{"GREEN", Color3.fromRGB(35, 225, 105)}, {"RED", Color3.fromRGB(230, 30, 45)}, {"PURPLE", Color3.fromRGB(165, 55, 245)}, {"BLUE", Color3.fromRGB(35, 125, 250)}, {"PINK", Color3.fromRGB(245, 75, 170)}, {"YELLOW", Color3.fromRGB(240, 200, 30)}, {"ORANGE", Color3.fromRGB(245, 120, 25)}, {"WHITE", Color3.fromRGB(235, 235, 235)}}
 for _, th in ipairs(BtnColors) do
     local cb = Make("TextButton", {BackgroundColor3 = Color3.fromRGB(24, 28, 25), Text = th[1], TextColor3 = th[2], Font = Enum.Font.GothamBlack, TextSize = 9, ZIndex = 52}, grid)
@@ -439,12 +540,17 @@ end
 
 local function updEp(x)
     if not curEdit then return end
-    local pct = math.clamp((x - epBar.AbsolutePosition.X) / epBar.AbsoluteSize.X, 0, 1)
+    local pct = math.clamp((x - epStartX) / epStartW, 0, 1)
     local px = math.floor(48 + 132 * pct)
     epFill.Size, epSizeLbl.Text, curEdit.b.Size = UDim2.new(pct, 0, 1, 0), "Button Size: " .. px .. "px", UDim2.new(0, px, 0, px)
     if curEdit.ico then curEdit.ico.Size = UDim2.new(0, px * 0.54, 0, px * 0.54) end
 end
-epHit.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then epDrag = true updEp(i.Position.X) end end)
+epHit.InputBegan:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+        epDrag, epStartX, epStartW = true, epBar.AbsolutePosition.X, math.max(epBar.AbsoluteSize.X, 1)
+        updEp(i.Position.X)
+    end
+end)
 UIS.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then epDrag = false end end)
 UIS.InputChanged:Connect(function(i) if epDrag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then updEp(i.Position.X) end end)
 epLock.MouseButton1Click:Connect(function() if curEdit then curEdit.lock = not curEdit.lock epLock.Text = curEdit.lock and "Unlock" or "Lock" end end)
@@ -541,11 +647,16 @@ Section(pCombat, "Fling")
 BtnRow(pCombat, "Fling Murderer", "Launch murderer off the map", "Fling", function() local m = FindRole("Murderer") if m then task.spawn(Fling, m) end end)
 BtnRow(pCombat, "Fling Sheriff", "Launch sheriff off the map", "Fling", function() local s = FindRole("Sheriff") if s then task.spawn(Fling, s) end end)
 
+Section(pSettings, "Interface Scale")
+Slider(pSettings, "Main Menu Size", "Scale main GUI window (50% - 160%)", 50, 160, 100, false, function(v) return v .. "%" end, function(v) State.MenuScale = v / 100 mainScaleObj.Scale = State.MenuScale end)
+Slider(pSettings, "Notifications Size", "Scale popup notifications (50% - 180%)", 50, 180, 100, false, function(v) return v .. "%" end, function(v) State.NotifScale = v / 100 end)
+BtnRow(pSettings, "Test Notification", "Preview notification size", "Test", function() Notify("ZelenkaMMV", "Size preview (" .. math.floor(State.NotifScale * 100) .. "%)") end)
+Slider(pSettings, "Minimized Window Size", "Scale floating W | ZelenkaMMV pill (50% - 180%)", 50, 180, 100, false, function(v) return v .. "%" end, function(v) State.PillScale = v / 100 pillScaleObj.Scale = State.PillScale end)
+
 Section(pSettings, "Menu Color Theme")
 for _, th in ipairs({{"Zelenka Green (Default)", "Classic emerald green style", Color3.fromRGB(25, 210, 95), Color3.fromRGB(50, 245, 125), Color3.fromRGB(18, 125, 55)}, {"Crimson Red", "Original RuzHub red style", Color3.fromRGB(220, 25, 45), Color3.fromRGB(255, 55, 75), Color3.fromRGB(145, 15, 30)}, {"Royal Purple", "Neon violet menu theme", Color3.fromRGB(155, 50, 240), Color3.fromRGB(190, 95, 255), Color3.fromRGB(95, 25, 155)}, {"Ocean Blue", "Electric blue menu theme", Color3.fromRGB(30, 125, 245), Color3.fromRGB(70, 165, 255), Color3.fromRGB(18, 75, 155)}, {"Sunset Orange", "Bright orange menu theme", Color3.fromRGB(240, 115, 20), Color3.fromRGB(255, 150, 55), Color3.fromRGB(150, 65, 10)}, {"Cyber Pink", "Hot pink menu theme", Color3.fromRGB(235, 65, 160), Color3.fromRGB(255, 110, 195), Color3.fromRGB(145, 30, 95)}, {"Gold Yellow", "Golden yellow menu theme", Color3.fromRGB(230, 190, 20), Color3.fromRGB(255, 220, 60), Color3.fromRGB(140, 110, 10)}}) do
     BtnRow(pSettings, th[1], th[2], "Set", function() ApplyTheme(th[3], th[4], th[5]) end)
 end
-
 local fovRing = Make("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0), BackgroundTransparency = 1, Visible = false, ZIndex = 20}, gui)
 Make("UICorner", {CornerRadius = UDim.new(1, 0)}, fovRing)
 local fovStroke = Make("UIStroke", {Color = Theme.Bright, Thickness = 1.5}, fovRing)
