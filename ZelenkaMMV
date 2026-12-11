@@ -73,15 +73,66 @@ local function FindRole(role)
     end
 end
 
-local function IsInFOV(target)
-    if not State.FOVVisible then return true end
-    local hrp = target and target.Character and target.Character:FindFirstChild("HumanoidRootPart")
-    if not hrp then return false end
-    local cam = workspace.CurrentCamera
-    local pos, onScreen = cam:WorldToViewportPoint(hrp.Position)
-    if not onScreen then return false end
-    local center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
-    return (center - Vector2.new(pos.X, pos.Y)).Magnitude <= State.FOVSize
+local function DrawShotBeam(p1, p2)
+    local dist = (p2 - p1).Magnitude
+    if dist < 0.5 then return end
+    local beam = Instance.new("Part")
+    beam.Anchored, beam.CanCollide, beam.CastShadow = true, false, false
+    beam.Material = Enum.Material.Neon
+    beam.Color = Theme.Bright
+    beam.Transparency = 0.2
+    beam.Size = Vector3.new(0.14, 0.14, dist)
+    beam.CFrame = CFrame.new(p1:Lerp(p2, 0.5), p2)
+    beam.Parent = workspace
+    Tween:Create(beam, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Transparency = 1, Size = Vector3.new(0.02, 0.02, dist)}):Play()
+    task.delay(0.3, function() if beam then beam:Destroy() end end)
+end
+
+local function ShootMurderer(autoEquip, checkFOV)
+    local c = LP.Character
+    local hrp = c and c:FindFirstChild("HumanoidRootPart")
+    if not c or not hrp then return end
+
+    local gun = c:FindFirstChild("Gun") or c:FindFirstChild("Revolver")
+    if not gun and autoEquip then
+        local bp = LP:FindFirstChild("Backpack")
+        local bg = bp and (bp:FindFirstChild("Gun") or bp:FindFirstChild("Revolver"))
+        local h = c:FindFirstChildOfClass("Humanoid")
+        if bg and h then h:EquipTool(bg) task.wait(0.1) gun = c:FindFirstChild("Gun") or c:FindFirstChild("Revolver") end
+    end
+
+    local m = FindRole("Murderer")
+    if not gun or not m or not m.Character then return end
+    if checkFOV and not IsInFOV(m) then return end
+
+    local torso = m.Character:FindFirstChild("UpperTorso") or m.Character:FindFirstChild("HumanoidRootPart")
+    local hum, rem = m.Character:FindFirstChildOfClass("Humanoid"), gun:FindFirstChild("Shoot")
+    if not torso or not hum or not rem then return end
+
+    local pr = State.Prediction
+    local targetPos = torso.Position + (torso.AssemblyLinearVelocity * Vector3.new(0.75, 0.5, 0.75) * (pr / 15)) + (hum.MoveDirection * pr)
+    local rh = c:FindFirstChild("RightHand") or hrp
+    local aimCF = CFrame.lookAt(rh.Position, targetPos)
+    pcall(function() rem:FireServer(aimCF, CFrame.new(targetPos), targetPos) end)
+    DrawShotBeam(rh.Position, targetPos)
+end
+
+local grabbing = false
+local function GrabGun()
+    if grabbing then return end
+    local c = LP.Character
+    local hrp = c and c:FindFirstChild("HumanoidRootPart")
+    if not hrp or HasItem(LP, {"Gun", "Revolver"}) or HasItem(LP, {"Knife", "Blade"}) then return end
+    local gd = workspace:FindFirstChild("GunDrop", true)
+    local pt = gd and (gd:IsA("BasePart") and gd or gd:FindFirstChildWhichIsA("BasePart", true))
+    if not pt then return end
+    grabbing = true
+    local col, st, conn = pt.CanCollide, tick(), nil
+    pt.CanCollide = false
+    conn = Run.Heartbeat:Connect(function()
+        if pt and pt.Parent and not HasItem(LP, {"Gun", "Revolver"}) and tick() - st < 0.6 then pt.CFrame = hrp.CFrame
+        else if pt and pt.Parent then pt.CanCollide = col end grabbing = false conn:Disconnect() end
+    end)
 end
 local function DrawShotBeam(p1, p2)
     local dist = (p2 - p1).Magnitude
@@ -149,21 +200,58 @@ local flinging = false
 local function Fling(t)
     if flinging or not t or not t.Character then return end
     local c = LP.Character
-    local hrp, thrp = c and c:FindFirstChild("HumanoidRootPart"), t.Character:FindFirstChild("HumanoidRootPart")
+    local h = c and c:FindFirstChildOfClass("Humanoid")
+    local hrp = c and c:FindFirstChild("HumanoidRootPart")
+    local thrp = t.Character:FindFirstChild("HumanoidRootPart")
+    local thum = t.Character:FindFirstChildOfClass("Humanoid")
     if not hrp or not thrp then return end
+
     flinging = true
-    local old, bv, endT, ang = hrp.CFrame, Instance.new("BodyVelocity", hrp), tick() + 1.4, 0
-    bv.MaxForce, bv.Velocity = Vector3.new(9e8, 9e8, 9e8), Vector3.zero
-    while tick() < endT and hrp.Parent and thrp.Parent do
-        ang += 120
-        hrp.CFrame = thrp.CFrame * CFrame.Angles(math.rad(ang), math.rad(ang), 0)
-        hrp.AssemblyLinearVelocity, hrp.AssemblyAngularVelocity = Vector3.new(6e4, 8e4, 6e4), Vector3.new(9e4, 9e4, 9e4)
-        task.wait()
+    local old = hrp.CFrame
+    local savedCol = {}
+    for _, part in ipairs(c:GetDescendants()) do
+        if part:IsA("BasePart") then savedCol[part] = part.CanCollide end
     end
+
+    local bv = Instance.new("BodyVelocity", hrp)
+    bv.MaxForce, bv.Velocity = Vector3.new(9e8, 9e8, 9e8), Vector3.zero
+
+    local noclipConn = Run.Stepped:Connect(function()
+        if c and c.Parent then
+            for _, part in ipairs(c:GetDescendants()) do
+                if part:IsA("BasePart") then part.CanCollide = false end
+            end
+        end
+    end)
+
+    local endT, ang = tick() + 1.35, 0
+    while tick() < endT and hrp.Parent and thrp.Parent do
+        ang += 135
+        local vel = thrp.AssemblyLinearVelocity
+        local moveDir = thum and thum.MoveDirection or Vector3.zero
+        local lead = (vel * 0.16) + (moveDir * 1.4)
+        local predCF = thrp.CFrame + lead
+        hrp.CFrame = predCF * CFrame.Angles(math.rad(ang), math.rad(ang), 0)
+        hrp.AssemblyLinearVelocity = Vector3.new(7e4, 9e4, 7e4)
+        hrp.AssemblyAngularVelocity = Vector3.new(9e4, 9e4, 9e4)
+        Run.Heartbeat:Wait()
+    end
+
+    noclipConn:Disconnect()
     bv:Destroy()
-    if hrp and hrp.Parent then hrp.AssemblyLinearVelocity, hrp.AssemblyAngularVelocity, hrp.CFrame = Vector3.zero, Vector3.zero, old end
+    for part, col in pairs(savedCol) do
+        if part and part.Parent then part.CanCollide = col end
+    end
+    if hrp and hrp.Parent then
+        hrp.AssemblyLinearVelocity, hrp.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
+        hrp.CFrame = old + Vector3.new(0, 1.5, 0)
+    end
+    if h and h.Parent then
+        h:ChangeState(Enum.HumanoidStateType.GettingUp)
+    end
     flinging = false
 end
+
 local origSky = Lighting:FindFirstChildOfClass("Sky")
 local origSkyClone = origSky and origSky:Clone() or nil
 local function SetSky(id)
@@ -646,6 +734,8 @@ Toggle(pCombat, "Show Grab Gun Btn", "Floating grab gun button", false, function
 Section(pCombat, "Fling")
 BtnRow(pCombat, "Fling Murderer", "Launch murderer off the map", "Fling", function() local m = FindRole("Murderer") if m then task.spawn(Fling, m) end end)
 BtnRow(pCombat, "Fling Sheriff", "Launch sheriff off the map", "Fling", function() local s = FindRole("Sheriff") if s then task.spawn(Fling, s) end end)
+Toggle(pCombat, "Show Fling Murd Btn", "Floating button to fling Murderer", false, function(v) FloatBtn("FlingMurd", "FLING\nMURD", nil, UDim2.new(0.84, 0, 0.45, 0), 66, v and function() local m = FindRole("Murderer") if m then task.spawn(Fling, m) end end or nil) end)
+Toggle(pCombat, "Show Fling Sheriff Btn", "Floating button to fling Sheriff", false, function(v) FloatBtn("FlingSheriff", "FLING\nSHERIFF", nil, UDim2.new(0.75, 0, 0.45, 0), 66, v and function() local s = FindRole("Sheriff") if s then task.spawn(Fling, s) end end or nil) end)
 
 Section(pSettings, "Interface Scale")
 Slider(pSettings, "Main Menu Size", "Scale main GUI window (50% - 160%)", 50, 160, 100, false, function(v) return v .. "%" end, function(v) State.MenuScale = v / 100 mainScaleObj.Scale = State.MenuScale end)
@@ -654,9 +744,19 @@ BtnRow(pSettings, "Test Notification", "Preview notification size", "Test", func
 Slider(pSettings, "Minimized Window Size", "Scale floating W | ZelenkaMMV pill (50% - 180%)", 50, 180, 100, false, function(v) return v .. "%" end, function(v) State.PillScale = v / 100 pillScaleObj.Scale = State.PillScale end)
 
 Section(pSettings, "Menu Color Theme")
-for _, th in ipairs({{"Zelenka Green (Default)", "Classic emerald green style", Color3.fromRGB(25, 210, 95), Color3.fromRGB(50, 245, 125), Color3.fromRGB(18, 125, 55)}, {"Crimson Red", "Original RuzHub red style", Color3.fromRGB(220, 25, 45), Color3.fromRGB(255, 55, 75), Color3.fromRGB(145, 15, 30)}, {"Royal Purple", "Neon violet menu theme", Color3.fromRGB(155, 50, 240), Color3.fromRGB(190, 95, 255), Color3.fromRGB(95, 25, 155)}, {"Ocean Blue", "Electric blue menu theme", Color3.fromRGB(30, 125, 245), Color3.fromRGB(70, 165, 255), Color3.fromRGB(18, 75, 155)}, {"Sunset Orange", "Bright orange menu theme", Color3.fromRGB(240, 115, 20), Color3.fromRGB(255, 150, 55), Color3.fromRGB(150, 65, 10)}, {"Cyber Pink", "Hot pink menu theme", Color3.fromRGB(235, 65, 160), Color3.fromRGB(255, 110, 195), Color3.fromRGB(145, 30, 95)}, {"Gold Yellow", "Golden yellow menu theme", Color3.fromRGB(230, 190, 20), Color3.fromRGB(255, 220, 60), Color3.fromRGB(140, 110, 10)}}) do
+local MenuThemes = {
+    {"Zelenka Green (Default)", "Classic emerald green style", Color3.fromRGB(25, 210, 95), Color3.fromRGB(50, 245, 125), Color3.fromRGB(18, 125, 55)},
+    {"Crimson Red", "Original RuzHub red style", Color3.fromRGB(220, 25, 45), Color3.fromRGB(255, 55, 75), Color3.fromRGB(145, 15, 30)},
+    {"Royal Purple", "Neon violet menu theme", Color3.fromRGB(155, 50, 240), Color3.fromRGB(190, 95, 255), Color3.fromRGB(95, 25, 155)},
+    {"Ocean Blue", "Electric blue menu theme", Color3.fromRGB(30, 125, 245), Color3.fromRGB(70, 165, 255), Color3.fromRGB(18, 75, 155)},
+    {"Sunset Orange", "Bright orange menu theme", Color3.fromRGB(240, 115, 20), Color3.fromRGB(255, 150, 55), Color3.fromRGB(150, 65, 10)},
+    {"Cyber Pink", "Hot pink menu theme", Color3.fromRGB(235, 65, 160), Color3.fromRGB(255, 110, 195), Color3.fromRGB(145, 30, 95)},
+    {"Gold Yellow", "Golden yellow menu theme", Color3.fromRGB(230, 190, 20), Color3.fromRGB(255, 220, 60), Color3.fromRGB(140, 110, 10)}
+}
+for _, th in ipairs(MenuThemes) do
     BtnRow(pSettings, th[1], th[2], "Set", function() ApplyTheme(th[3], th[4], th[5]) end)
 end
+
 local fovRing = Make("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0), BackgroundTransparency = 1, Visible = false, ZIndex = 20}, gui)
 Make("UICorner", {CornerRadius = UDim.new(1, 0)}, fovRing)
 local fovStroke = Make("UIStroke", {Color = Theme.Bright, Thickness = 1.5}, fovRing)
