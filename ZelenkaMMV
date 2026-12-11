@@ -1,0 +1,599 @@
+local Players, RS, UIS, Run, Tween, CG, Lighting = game:GetService("Players"), game:GetService("ReplicatedStorage"), game:GetService("UserInputService"), game:GetService("RunService"), game:GetService("TweenService"), game:GetService("CoreGui"), game:GetService("Lighting")
+local LP = Players.LocalPlayer
+if CG:FindFirstChild("ZelenkaMMVGui") then CG.ZelenkaMMVGui:Destroy() end
+
+local State = {
+    ESP = true, SilentAim = false, FOVVisible = false, FOVSize = 120,
+    AutoPing = true, Prediction = 3.0, AutoGrab = false, AntiFling = false,
+    WalkSpeed = 16, JumpPower = 50, SpeedGlitch = false,
+    Stretch = false, DefFOV = workspace.CurrentCamera.FieldOfView,
+    ShootSpin = 65
+}
+
+local function ImgId(id)
+    if not id or id == "" then return "" end
+    local s = tostring(id)
+    if s:find("rbxassetid://") or s:find("rbxthumb://") then return s end
+    return "rbxassetid://" .. s
+end
+
+local Roles, LastFetch, RoleRem = {}, 0, nil
+local function FetchRoles()
+    if tick() - LastFetch < 1 then return end
+    LastFetch = tick()
+    if not RoleRem then
+        for _, n in ipairs({"GetCurrentPlayerData", "GetPlayerData", "PlayerData", "GetRoles", "RoleData"}) do
+            local f = RS:FindFirstChild(n, true)
+            if f and f:IsA("RemoteFunction") then RoleRem = f break end
+        end
+    end
+    if RoleRem then
+        local ok, d = pcall(function() return RoleRem:InvokeServer() end)
+        if ok and type(d) == "table" then Roles = d end
+    end
+end
+
+local function HasItem(p, list)
+    local c, b = p.Character, p:FindFirstChild("Backpack")
+    for _, n in ipairs(list) do if (c and c:FindFirstChild(n)) or (b and b:FindFirstChild(n)) then return true end end
+    return false
+end
+
+local function GetRole(p)
+    if p == LP then return "Self" end
+    FetchRoles()
+    local inf = Roles[p.Name]
+    local raw = inf and (inf.Role or inf.role or inf.Team or inf.RoleSelect) or p:GetAttribute("Role") or p:GetAttribute("RoleSelect") or p:GetAttribute("Team")
+    if raw then
+        local r = tostring(raw):lower()
+        if r:find("murd") or r:find("killer") then return "Murderer" end
+        if r:find("sheriff") or r:find("gun") then return "Sheriff" end
+        if r:find("hero") then return "Hero" end
+    end
+    if HasItem(p, {"Knife", "Blade"}) then return "Murderer" end
+    if HasItem(p, {"Gun", "Revolver"}) then return "Sheriff" end
+    return "Innocent"
+end
+
+local function FindRole(role)
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP and GetRole(p) == role then
+            local h = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+            if h and h.Health > 0 then return p end
+        end
+    end
+end
+
+local function IsInFOV(target)
+    if not State.FOVVisible then return true end
+    local hrp = target and target.Character and target.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return false end
+    local cam = workspace.CurrentCamera
+    local pos, onScreen = cam:WorldToViewportPoint(hrp.Position)
+    if not onScreen then return false end
+    local center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+    return (center - Vector2.new(pos.X, pos.Y)).Magnitude <= State.FOVSize
+end
+local function ShootMurderer(autoEquip, checkFOV)
+    local c = LP.Character
+    if not c then return end
+    local gun = c:FindFirstChild("Gun") or c:FindFirstChild("Revolver")
+    if not gun and autoEquip then
+        local bp = LP:FindFirstChild("Backpack")
+        local bg = bp and (bp:FindFirstChild("Gun") or bp:FindFirstChild("Revolver"))
+        local h = c:FindFirstChildOfClass("Humanoid")
+        if bg and h then h:EquipTool(bg) task.wait(0.1) gun = c:FindFirstChild("Gun") or c:FindFirstChild("Revolver") end
+    end
+    local m = FindRole("Murderer")
+    if not gun or not m or not m.Character then return end
+    if checkFOV and not IsInFOV(m) then return end
+    local torso = m.Character:FindFirstChild("UpperTorso") or m.Character:FindFirstChild("HumanoidRootPart")
+    local hum, rh, rem = m.Character:FindFirstChildOfClass("Humanoid"), c:FindFirstChild("RightHand") or c:FindFirstChild("HumanoidRootPart"), gun:FindFirstChild("Shoot")
+    if torso and hum and rh and rem then
+        local pr = State.Prediction
+        local pos = torso.Position + (torso.AssemblyLinearVelocity * Vector3.new(0.75, 0.5, 0.75) * (pr / 15)) + (hum.MoveDirection * pr)
+        pcall(function() rem:FireServer(CFrame.new(rh.Position), CFrame.new(pos)) end)
+    end
+end
+
+local function DoBombJump(isGolden)
+    local c = LP.Character
+    local h = c and c:FindFirstChildOfClass("Humanoid")
+    local bp = LP:FindFirstChild("Backpack")
+    if not c or not h then return end
+
+    local function findBomb(cont)
+        if not cont then return nil end
+        for _, t in ipairs(cont:GetChildren()) do
+            if t:IsA("Tool") then
+                local n = t.Name:lower()
+                if isGolden and n:find("gold") and n:find("bomb") then return t end
+                if (not isGolden) and n:find("bomb") and not n:find("gold") then return t end
+            end
+        end
+    end
+
+    local bomb = findBomb(c) or findBomb(bp)
+    if not bomb then return end
+    if bomb.Parent == bp then
+        h:EquipTool(bomb)
+        task.wait(0.08)
+    end
+    pcall(function() bomb:Activate() end)
+    task.wait(0.05)
+    h:ChangeState(Enum.HumanoidStateType.Jumping)
+end
+
+local grabbing = false
+local function GrabGun()
+    if grabbing then return end
+    local c = LP.Character
+    local hrp = c and c:FindFirstChild("HumanoidRootPart")
+    if not hrp or HasItem(LP, {"Gun", "Revolver"}) or HasItem(LP, {"Knife", "Blade"}) then return end
+    local gd = workspace:FindFirstChild("GunDrop", true)
+    local pt = gd and (gd:IsA("BasePart") and gd or gd:FindFirstChildWhichIsA("BasePart", true))
+    if not pt then return end
+    grabbing = true
+    local col, st, conn = pt.CanCollide, tick(), nil
+    pt.CanCollide = false
+    conn = Run.Heartbeat:Connect(function()
+        if pt and pt.Parent and not HasItem(LP, {"Gun", "Revolver"}) and tick() - st < 0.6 then pt.CFrame = hrp.CFrame
+        else if pt and pt.Parent then pt.CanCollide = col end grabbing = false conn:Disconnect() end
+    end)
+end
+
+local flinging = false
+local function Fling(t)
+    if flinging or not t or not t.Character then return end
+    local c = LP.Character
+    local hrp, thrp = c and c:FindFirstChild("HumanoidRootPart"), t.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp or not thrp then return end
+    flinging = true
+    local old, bv, endT, ang = hrp.CFrame, Instance.new("BodyVelocity", hrp), tick() + 1.4, 0
+    bv.MaxForce, bv.Velocity = Vector3.new(9e8, 9e8, 9e8), Vector3.zero
+    while tick() < endT and hrp.Parent and thrp.Parent do
+        ang += 120
+        hrp.CFrame = thrp.CFrame * CFrame.Angles(math.rad(ang), math.rad(ang), 0)
+        hrp.AssemblyLinearVelocity, hrp.AssemblyAngularVelocity = Vector3.new(6e4, 8e4, 6e4), Vector3.new(9e4, 9e4, 9e4)
+        task.wait()
+    end
+    bv:Destroy()
+    if hrp and hrp.Parent then hrp.AssemblyLinearVelocity, hrp.AssemblyAngularVelocity, hrp.CFrame = Vector3.zero, Vector3.zero, old end
+    flinging = false
+end
+
+local origSky = Lighting:FindFirstChildOfClass("Sky")
+local origSkyClone = origSky and origSky:Clone() or nil
+local function SetSky(id)
+    for _, v in ipairs(Lighting:GetChildren()) do if v:IsA("Sky") then v:Destroy() end end
+    if not id then if origSkyClone then origSkyClone:Clone().Parent = Lighting end return end
+    local tex = "rbxthumb://type=Asset&id=" .. tostring(id) .. "&w=420&h=420"
+    local s = Instance.new("Sky")
+    s.SkyboxBk, s.SkyboxDn, s.SkyboxFt, s.SkyboxLf, s.SkyboxRt, s.SkyboxUp, s.StarCount = tex, tex, tex, tex, tex, tex, 0
+    s.Parent = Lighting
+end
+local gui = Instance.new("ScreenGui", CG)
+gui.Name, gui.ResetOnSpawn, gui.IgnoreGuiInset = "ZelenkaMMVGui", false, true
+
+local Theme = {
+    Main = Color3.fromRGB(25, 210, 95),
+    Bright = Color3.fromRGB(50, 245, 125),
+    Dark = Color3.fromRGB(12, 95, 42),
+    TabAct = Color3.fromRGB(18, 125, 55),
+    TabOff = Color3.fromRGB(12, 75, 34),
+    Stroke = Color3.fromRGB(35, 235, 105)
+}
+
+local ThemeListeners = {}
+local function OnTheme(fn) table.insert(ThemeListeners, fn) fn() end
+local function ApplyTheme(mainCol, brightCol, darkCol)
+    Theme.Main, Theme.Bright, Theme.Dark = mainCol, brightCol, darkCol
+    Theme.TabAct, Theme.TabOff, Theme.Stroke = darkCol, Color3.fromRGB(math.floor(darkCol.R * 160), math.floor(darkCol.G * 160), math.floor(darkCol.B * 160)), brightCol
+    for _, fn in ipairs(ThemeListeners) do pcall(fn) end
+end
+
+local function Make(cls, props, parent)
+    local o = Instance.new(cls)
+    for k, v in pairs(props) do o[k] = v end
+    if parent then o.Parent = parent end
+    return o
+end
+
+-- Уведомления с твоей картинкой слева (117779127559874)
+local notifStack = 0
+local function Notify(titleTxt, bodyTxt)
+    if not gui or not gui.Parent then return end
+    notifStack += 1
+    local slot = notifStack
+    local card = Make("Frame", {Size = UDim2.new(0, 255, 0, 56), Position = UDim2.new(1, 20, 1, -(70 * slot)), BackgroundColor3 = Color3.fromRGB(12, 14, 13), BackgroundTransparency = 0.08, ZIndex = 60}, gui)
+    Make("UICorner", {CornerRadius = UDim.new(0, 11)}, card)
+    Make("UIStroke", {Color = Theme.Stroke, Thickness = 1.6, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, card)
+    local bar = Make("Frame", {Size = UDim2.new(0, 4, 1, -12), Position = UDim2.new(0, 6, 0, 6), BackgroundColor3 = Theme.Bright, ZIndex = 61}, card)
+    Make("UICorner", {CornerRadius = UDim.new(1, 0)}, bar)
+    Make("ImageLabel", {Size = UDim2.new(0, 34, 0, 34), Position = UDim2.new(0, 15, 0.5, -17), BackgroundTransparency = 1, Image = ImgId("117779127559874"), ZIndex = 61}, card)
+    Make("TextLabel", {Size = UDim2.new(1, -62, 0, 18), Position = UDim2.new(0, 56, 0, 8), BackgroundTransparency = 1, Text = titleTxt, TextColor3 = Theme.Bright, Font = Enum.Font.GothamBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 61}, card)
+    Make("TextLabel", {Size = UDim2.new(1, -62, 0, 18), Position = UDim2.new(0, 56, 0, 27), BackgroundTransparency = 1, Text = bodyTxt, TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamSemibold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 61}, card)
+
+    Tween:Create(card, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Position = UDim2.new(1, -268, 1, -(70 * slot))}):Play()
+    task.delay(3, function()
+        if card and card.Parent then
+            local tw = Tween:Create(card, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Position = UDim2.new(1, 20, 1, -(70 * slot))})
+            tw:Play()
+            tw.Completed:Wait()
+            card:Destroy()
+        end
+        notifStack = math.max(0, notifStack - 1)
+    end)
+end
+
+-- Плашка сворачивания (W | [93256213379899] ZelenkaMMV)
+local miniPill = Make("Frame", {Size = UDim2.new(0, 192, 0, 42), Position = UDim2.new(0.5, -96, 0, 14), BackgroundColor3 = Color3.fromRGB(10, 12, 11), BackgroundTransparency = 0.1, Visible = false, Active = true, Draggable = true, ZIndex = 40}, gui)
+Make("UICorner", {CornerRadius = UDim.new(1, 0)}, miniPill)
+local mpStroke = Make("UIStroke", {Color = Theme.Main, Thickness = 1.8, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, miniPill)
+local wLbl = Make("TextLabel", {Size = UDim2.new(0, 42, 1, 0), Position = UDim2.new(0, 4, 0, 0), BackgroundTransparency = 1, Text = "W", TextColor3 = Theme.Bright, Font = Enum.Font.GothamBlack, TextSize = 18, ZIndex = 41}, miniPill)
+Make("Frame", {Size = UDim2.new(0, 1, 0.65, 0), Position = UDim2.new(0, 46, 0.175, 0), BackgroundColor3 = Color3.fromRGB(65, 75, 68), BorderSizePixel = 0, ZIndex = 41}, miniPill)
+
+local openBtn = Make("TextButton", {Size = UDim2.new(1, -50, 1, 0), Position = UDim2.new(0, 50, 0, 0), BackgroundTransparency = 1, Text = "", ZIndex = 42}, miniPill)
+local pillIcon = Make("ImageLabel", {Size = UDim2.new(0, 22, 0, 22), Position = UDim2.new(0, 4, 0.5, -11), BackgroundTransparency = 1, Image = ImgId("93256213379899"), ZIndex = 41}, openBtn)
+Make("TextLabel", {Size = UDim2.new(1, -32, 1, 0), Position = UDim2.new(0, 30, 0, 0), BackgroundTransparency = 1, Text = "ZelenkaMMV", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 41}, openBtn)
+
+local main = Make("Frame", {Size = UDim2.new(0, 490, 0, 315), Position = UDim2.new(0.5, -245, 0.5, -157), BackgroundColor3 = Color3.fromRGB(8, 10, 9), BackgroundTransparency = 0.18, Active = true, Draggable = true}, gui)
+Make("UICorner", {CornerRadius = UDim.new(0, 16)}, main)
+local mainStroke = Make("UIStroke", {Color = Theme.Stroke, Thickness = 2, Transparency = 0.2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, main)
+local titleLbl = Make("TextLabel", {Size = UDim2.new(0, 150, 0, 42), Position = UDim2.new(0, 16, 0, 0), BackgroundTransparency = 1, Text = "ZelenkaMMV", TextColor3 = Theme.Bright, Font = Enum.Font.ArialBold, TextSize = 20, TextXAlignment = Enum.TextXAlignment.Left}, main)
+Make("TextLabel", {Size = UDim2.new(0, 60, 0, 42), Position = UDim2.new(0, 146, 0, 2), BackgroundTransparency = 1, Text = "v1.5", TextColor3 = Color3.fromRGB(150, 165, 155), Font = Enum.Font.Arial, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left}, main)
+local divLine = Make("Frame", {Size = UDim2.new(1, -24, 0, 1), Position = UDim2.new(0.5, 0, 0, 42), AnchorPoint = Vector2.new(0.5, 0), BackgroundColor3 = Theme.Stroke, BackgroundTransparency = 0.6, BorderSizePixel = 0}, main)
+
+local function ToggleMinimize(hide) main.Visible = not hide miniPill.Visible = hide end
+
+local minBtn = Make("TextButton", {Size = UDim2.new(0, 28, 0, 28), Position = UDim2.new(1, -44, 0, 7), AnchorPoint = Vector2.new(1, 0), BackgroundColor3 = Theme.Dark, BackgroundTransparency = 0.3, Text = "—", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 13}, main)
+Make("UICorner", {CornerRadius = UDim.new(0, 6)}, minBtn)
+local minStroke = Make("UIStroke", {Color = Theme.Main, Thickness = 1.2, Transparency = 0.4, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, minBtn)
+minBtn.MouseButton1Click:Connect(function() ToggleMinimize(true) end)
+openBtn.MouseButton1Click:Connect(function() ToggleMinimize(false) end)
+
+local closeBtn = Make("TextButton", {Size = UDim2.new(0, 28, 0, 28), Position = UDim2.new(1, -10, 0, 7), AnchorPoint = Vector2.new(1, 0), BackgroundColor3 = Theme.TabAct, BackgroundTransparency = 0.25, Text = "X", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 13}, main)
+Make("UICorner", {CornerRadius = UDim.new(0, 6)}, closeBtn)
+local closeStroke = Make("UIStroke", {Color = Theme.Bright, Thickness = 1.2, Transparency = 0.3, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, closeBtn)
+closeBtn.MouseButton1Click:Connect(function()
+    State.SilentAim, State.ESP, State.AutoPing, State.AutoGrab, State.FOVVisible, State.SpeedGlitch, State.AntiFling = false, false, false, false, false, false, false
+    local h = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+    if h then h.WalkSpeed, h.JumpPower = 16, 50 end
+    workspace.CurrentCamera.FieldOfView = State.DefFOV
+    gui:Destroy()
+end)
+local tabBar = Make("Frame", {Size = UDim2.new(0, 118, 1, -58), Position = UDim2.new(0, 12, 0, 50), BackgroundColor3 = Color3.fromRGB(13, 15, 14), BackgroundTransparency = 0.4}, main)
+Make("UICorner", {CornerRadius = UDim.new(0, 12)}, tabBar)
+local tbStroke = Make("UIStroke", {Color = Theme.Stroke, Thickness = 1.5, Transparency = 0.4, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, tabBar)
+
+local contentArea = Make("Frame", {Size = UDim2.new(1, -152, 1, -58), Position = UDim2.new(0, 138, 0, 50), BackgroundColor3 = Color3.fromRGB(18, 20, 19), BackgroundTransparency = 0.15, ClipsDescendants = true}, main)
+Make("UICorner", {CornerRadius = UDim.new(0, 10)}, contentArea)
+local caStroke = Make("UIStroke", {Color = Theme.Stroke, Thickness = 1, Transparency = 0.35, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, contentArea)
+
+local ActiveTabName = "Бой"
+local Tabs, Pages = {}, {}
+local function Tab(name, idx, def)
+    local b = Make("TextButton", {Size = UDim2.new(1, -12, 0, 35), Position = UDim2.new(0.5, 0, 0, 8 + (idx - 1) * 41), AnchorPoint = Vector2.new(0.5, 0), BackgroundColor3 = def and Theme.TabAct or Theme.TabOff, BackgroundTransparency = def and 0.2 or 0.55, Text = "  " .. name, TextColor3 = def and Color3.new(1, 1, 1) or Color3.fromRGB(185, 195, 188), Font = Enum.Font.ArialBold, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left}, tabBar)
+    Make("UICorner", {CornerRadius = UDim.new(0, 7)}, b)
+    local st = Make("UIStroke", {Color = Theme.Main, Thickness = def and 1.8 or 1.2, Transparency = def and 0.1 or 0.4, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, b)
+    local p = Make("ScrollingFrame", {Size = UDim2.new(1, -4, 1, -4), Position = UDim2.new(0, 2, 0, 4), BackgroundTransparency = 1, ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.Main, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(0, 0, 0, 0), Visible = def}, contentArea)
+    Make("UIListLayout", {Padding = UDim.new(0, 5)}, p)
+    Make("UIPadding", {PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 6)}, p)
+    Tabs[name], Pages[name] = {b = b, st = st, p = p}, p
+    b.MouseButton1Click:Connect(function()
+        ActiveTabName = name
+        for k, tb in pairs(Tabs) do
+            local act = (k == name)
+            tb.b.BackgroundColor3 = act and Theme.TabAct or Theme.TabOff
+            tb.b.BackgroundTransparency = act and 0.2 or 0.55
+            tb.b.TextColor3 = act and Color3.new(1, 1, 1) or Color3.fromRGB(185, 195, 188)
+            tb.st.Thickness = act and 1.8 or 1.2
+            tb.st.Transparency = act and 0.1 or 0.4
+            Pages[k].Visible = act
+        end
+    end)
+    return p
+end
+
+OnTheme(function()
+    mpStroke.Color, wLbl.TextColor3 = Theme.Main, Theme.Bright
+    mainStroke.Color, titleLbl.TextColor3, divLine.BackgroundColor3 = Theme.Stroke, Theme.Bright, Theme.Stroke
+    minBtn.BackgroundColor3, minStroke.Color, closeBtn.BackgroundColor3, closeStroke.Color = Theme.Dark, Theme.Main, Theme.TabAct, Theme.Bright
+    tbStroke.Color, caStroke.Color = Theme.Stroke, Theme.Stroke
+    for k, tb in pairs(Tabs) do
+        local act = (k == ActiveTabName)
+        tb.b.BackgroundColor3 = act and Theme.TabAct or Theme.TabOff
+        tb.st.Color = Theme.Main
+        tb.p.ScrollBarImageColor3 = Theme.Main
+    end
+end)
+
+local pPlayer, pVisual, pEsp, pCombat, pSettings = Tab("Player", 1, false), Tab("Visual", 2, false), Tab("ESP", 3, false), Tab("Бой", 4, true), Tab("Settings", 5, false)
+
+local function Section(p, txt)
+    local f = Make("Frame", {Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1}, p)
+    local l1 = Make("Frame", {Size = UDim2.new(0, 10, 0, 1), Position = UDim2.new(0, 0, 0.5, 0), BackgroundColor3 = Theme.Stroke, BackgroundTransparency = 0.5, BorderSizePixel = 0}, f)
+    local l = Make("TextLabel", {Size = UDim2.new(0, 0, 1, 0), AutomaticSize = Enum.AutomaticSize.X, Position = UDim2.new(0, 15, 0, 0), BackgroundTransparency = 1, Text = txt, TextColor3 = Theme.Main, Font = Enum.Font.ArialBold, TextSize = 11}, f)
+    local line = Make("Frame", {Size = UDim2.new(1, -95, 0, 1), Position = UDim2.new(0, 90, 0.5, 0), BackgroundColor3 = Theme.Stroke, BackgroundTransparency = 0.5, BorderSizePixel = 0}, f)
+    task.defer(function() local w = l.AbsoluteSize.X line.Position = UDim2.new(0, 20 + w, 0.5, 0) line.Size = UDim2.new(1, -(22 + w), 0, 1) end)
+    OnTheme(function() l1.BackgroundColor3, l.TextColor3, line.BackgroundColor3 = Theme.Stroke, Theme.Main, Theme.Stroke end)
+end
+
+local function Toggle(p, txt, subTxt, def, cb)
+    local h = (subTxt and subTxt ~= "") and 40 or 32
+    local r = Make("TextButton", {Size = UDim2.new(1, 0, 0, h), BackgroundColor3 = Color3.fromRGB(16, 19, 17), BackgroundTransparency = 0.2, Text = "", AutoButtonColor = false}, p)
+    Make("UICorner", {CornerRadius = UDim.new(0, 8)}, r)
+    local st = Make("UIStroke", {Color = def and Theme.Stroke or Color3.fromRGB(55, 62, 58), Thickness = 1, Transparency = def and 0.25 or 0.4, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, r)
+    Make("TextLabel", {Size = UDim2.new(1, -60, 0, 15), Position = UDim2.new(0, 10, 0, (subTxt and subTxt ~= "") and 5 or 8), BackgroundTransparency = 1, Text = txt, TextColor3 = Color3.fromRGB(240, 245, 240), Font = Enum.Font.ArialBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left}, r)
+    if subTxt and subTxt ~= "" then
+        Make("TextLabel", {Size = UDim2.new(1, -60, 0, 12), Position = UDim2.new(0, 10, 0, 22), BackgroundTransparency = 1, Text = subTxt, TextColor3 = Color3.fromRGB(115, 125, 120), Font = Enum.Font.Arial, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd}, r)
+    end
+    local pill = Make("Frame", {Size = UDim2.new(0, 36, 0, 18), Position = UDim2.new(1, -10, 0.5, 0), AnchorPoint = Vector2.new(1, 0.5), BackgroundColor3 = def and Theme.Main or Color3.fromRGB(48, 52, 50)}, r)
+    Make("UICorner", {CornerRadius = UDim.new(1, 0)}, pill)
+    local dot = Make("Frame", {Size = UDim2.new(0, 14, 0, 14), Position = def and UDim2.new(1, -16, 0.5, 0) or UDim2.new(0, 2, 0.5, 0), AnchorPoint = Vector2.new(0, 0.5), BackgroundColor3 = Color3.new(1, 1, 1)}, pill)
+    Make("UICorner", {CornerRadius = UDim.new(1, 0)}, dot)
+    local on = def
+    r.MouseButton1Click:Connect(function()
+        on = not on
+        Tween:Create(pill, TweenInfo.new(0.15), {BackgroundColor3 = on and Theme.Main or Color3.fromRGB(48, 52, 50)}):Play()
+        Tween:Create(dot, TweenInfo.new(0.15), {Position = on and UDim2.new(1, -16, 0.5, 0) or UDim2.new(0, 2, 0.5, 0)}):Play()
+        st.Color = on and Theme.Stroke or Color3.fromRGB(55, 62, 58)
+        st.Transparency = on and 0.25 or 0.4
+        cb(on)
+    end)
+    OnTheme(function() if on then pill.BackgroundColor3, st.Color = Theme.Main, Theme.Stroke end end)
+end
+local function BtnRow(p, txt, subTxt, btxt, cb)
+    local r = Make("Frame", {Size = UDim2.new(1, 0, 0, 38), BackgroundColor3 = Color3.fromRGB(16, 19, 17), BackgroundTransparency = 0.2}, p)
+    Make("UICorner", {CornerRadius = UDim.new(0, 8)}, r)
+    Make("UIStroke", {Color = Color3.fromRGB(55, 62, 58), Thickness = 1, Transparency = 0.4, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, r)
+    Make("TextLabel", {Size = UDim2.new(1, -76, 0, 15), Position = UDim2.new(0, 10, 0, 5), BackgroundTransparency = 1, Text = txt, TextColor3 = Color3.fromRGB(240, 245, 240), Font = Enum.Font.ArialBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left}, r)
+    Make("TextLabel", {Size = UDim2.new(1, -76, 0, 11), Position = UDim2.new(0, 10, 0, 21), BackgroundTransparency = 1, Text = subTxt, TextColor3 = Color3.fromRGB(115, 125, 120), Font = Enum.Font.Arial, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left}, r)
+    local b = Make("TextButton", {Size = UDim2.new(0, 54, 0, 22), Position = UDim2.new(1, -8, 0.5, 0), AnchorPoint = Vector2.new(1, 0.5), BackgroundColor3 = Theme.Main, Text = btxt, TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.ArialBold, TextSize = 11}, r)
+    Make("UICorner", {CornerRadius = UDim.new(0, 6)}, b)
+    b.MouseButton1Click:Connect(cb)
+    OnTheme(function() b.BackgroundColor3 = Theme.Main end)
+end
+
+local function Slider(p, txt, subTxt, minV, maxV, defV, isFloat, fmtFn, cb)
+    local box = Make("Frame", {Size = UDim2.new(1, 0, 0, 48), BackgroundColor3 = Color3.fromRGB(16, 19, 17), BackgroundTransparency = 0.2}, p)
+    Make("UICorner", {CornerRadius = UDim.new(0, 8)}, box)
+    Make("UIStroke", {Color = Color3.fromRGB(55, 62, 58), Thickness = 1, Transparency = 0.4, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, box)
+    Make("TextLabel", {Size = UDim2.new(0.6, 0, 0, 15), Position = UDim2.new(0, 10, 0, 5), BackgroundTransparency = 1, Text = txt, TextColor3 = Color3.fromRGB(240, 245, 240), Font = Enum.Font.ArialBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left}, box)
+    local vLbl = Make("TextLabel", {Size = UDim2.new(0.36, 0, 0, 15), Position = UDim2.new(0.61, 0, 0, 5), BackgroundTransparency = 1, Text = fmtFn(defV), TextColor3 = Theme.Bright, Font = Enum.Font.ArialBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Right}, box)
+    Make("TextLabel", {Size = UDim2.new(1, -20, 0, 11), Position = UDim2.new(0, 10, 0, 20), BackgroundTransparency = 1, Text = subTxt, TextColor3 = Color3.fromRGB(115, 125, 120), Font = Enum.Font.Arial, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left}, box)
+    local bar = Make("Frame", {Size = UDim2.new(1, -20, 0, 5), Position = UDim2.new(0, 10, 1, -11), BackgroundColor3 = Color3.fromRGB(38, 42, 40)}, box)
+    Make("UICorner", {CornerRadius = UDim.new(1, 0)}, bar)
+    local fill = Make("Frame", {Size = UDim2.new((defV - minV) / (maxV - minV), 0, 1, 0), BackgroundColor3 = Theme.Main}, bar)
+    Make("UICorner", {CornerRadius = UDim.new(1, 0)}, fill)
+    local knob = Make("Frame", {Size = UDim2.new(0, 11, 0, 11), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new((defV - minV) / (maxV - minV), 0, 0.5, 0), BackgroundColor3 = Theme.Bright}, bar)
+    Make("UICorner", {CornerRadius = UDim.new(1, 0)}, knob)
+    local hit = Make("TextButton", {Size = UDim2.new(1, 0, 1, 14), Position = UDim2.new(0, 0, 0.5, -7), BackgroundTransparency = 1, Text = ""}, bar)
+    local function setVal(v)
+        v = isFloat and (math.floor(v * 10 + 0.5) / 10) or math.floor(v + 0.5)
+        v = math.clamp(v, minV, maxV)
+        local pct = (v - minV) / (maxV - minV)
+        fill.Size, knob.Position, vLbl.Text = UDim2.new(pct, 0, 1, 0), UDim2.new(pct, 0, 0.5, 0), fmtFn(v)
+        cb(v)
+    end
+    local drag = false
+    local function upd(x) setVal(minV + (maxV - minV) * math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)) end
+    hit.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then drag = true upd(i.Position.X) end end)
+    UIS.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then drag = false end end)
+    UIS.InputChanged:Connect(function(i) if drag and i.UserInputType == Enum.UserInputType.MouseMovement then upd(i.Position.X) end end)
+    OnTheme(function() vLbl.TextColor3, fill.BackgroundColor3, knob.BackgroundColor3 = Theme.Bright, Theme.Main, Theme.Bright end)
+    return setVal
+end
+
+local ep = Make("Frame", {Size = UDim2.new(0, 260, 0, 220), Position = UDim2.new(0.5, -130, 0.5, -110), BackgroundColor3 = Color3.fromRGB(14, 16, 15), Visible = false, ZIndex = 50, Active = true, Draggable = true}, gui)
+Make("UICorner", {CornerRadius = UDim.new(0, 12)}, ep)
+local epStroke = Make("UIStroke", {Color = Theme.Main, Thickness = 1.5, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, ep)
+local epTitle = Make("TextLabel", {Size = UDim2.new(1, -40, 0, 26), Position = UDim2.new(0, 12, 0, 4), BackgroundTransparency = 1, Text = "Button", TextColor3 = Theme.Bright, Font = Enum.Font.GothamBold, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 51}, ep)
+Make("TextButton", {Size = UDim2.new(0, 24, 0, 24), Position = UDim2.new(1, -30, 0, 5), BackgroundColor3 = Color3.fromRGB(160, 25, 40), Text = "X", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 11, ZIndex = 51}, ep).MouseButton1Click:Connect(function() ep.Visible = false end)
+local epSizeLbl = Make("TextLabel", {Size = UDim2.new(1, 0, 0, 18), Position = UDim2.new(0, 0, 0, 32), BackgroundTransparency = 1, Text = "Button Size: 84px", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamSemibold, TextSize = 11, ZIndex = 51}, ep)
+local epBar = Make("Frame", {Size = UDim2.new(1, -28, 0, 6), Position = UDim2.new(0, 14, 0, 54), BackgroundColor3 = Color3.fromRGB(40, 45, 42), ZIndex = 51}, ep)
+Make("UICorner", {CornerRadius = UDim.new(1, 0)}, epBar)
+local epFill = Make("Frame", {Size = UDim2.new(0.5, 0, 1, 0), BackgroundColor3 = Theme.Main, ZIndex = 52}, epBar)
+local epHit = Make("TextButton", {Size = UDim2.new(1, 0, 1, 14), Position = UDim2.new(0, 0, 0.5, -7), BackgroundTransparency = 1, Text = "", ZIndex = 53}, epBar)
+local epReset = Make("TextButton", {Size = UDim2.new(0.44, 0, 0, 24), Position = UDim2.new(0.05, 0, 0, 68), BackgroundColor3 = Color3.fromRGB(28, 34, 30), Text = "Reset", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 11, ZIndex = 51}, ep)
+local epLock = Make("TextButton", {Size = UDim2.new(0.44, 0, 0, 24), Position = UDim2.new(0.51, 0, 0, 68), BackgroundColor3 = Color3.fromRGB(28, 34, 30), Text = "Lock", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 11, ZIndex = 51}, ep)
+Make("UICorner", {CornerRadius = UDim.new(0, 6)}, epReset) Make("UICorner", {CornerRadius = UDim.new(0, 6)}, epLock)
+local grid = Make("Frame", {Size = UDim2.new(1, -24, 0, 72), Position = UDim2.new(0, 12, 0, 105), BackgroundTransparency = 1, ZIndex = 51}, ep)
+Make("UIGridLayout", {CellSize = UDim2.new(0.23, 0, 0, 28), CellPadding = UDim2.new(0.025, 0, 0, 6)}, grid)
+Make("TextLabel", {Size = UDim2.new(1, 0, 0, 16), Position = UDim2.new(0, 0, 1, -20), BackgroundTransparency = 1, Text = "Hold 1.5s to open | X to close", TextColor3 = Color3.fromRGB(130, 140, 135), Font = Enum.Font.Gotham, TextSize = 9, ZIndex = 51}, ep)
+OnTheme(function() epStroke.Color, epTitle.TextColor3, epFill.BackgroundColor3 = Theme.Main, Theme.Bright, Theme.Main end)
+
+local curEdit, epDrag = nil, false
+local BtnColors = {{"GREEN", Color3.fromRGB(35, 225, 105)}, {"RED", Color3.fromRGB(230, 30, 45)}, {"PURPLE", Color3.fromRGB(165, 55, 245)}, {"BLUE", Color3.fromRGB(35, 125, 250)}, {"PINK", Color3.fromRGB(245, 75, 170)}, {"YELLOW", Color3.fromRGB(240, 200, 30)}, {"ORANGE", Color3.fromRGB(245, 120, 25)}, {"WHITE", Color3.fromRGB(235, 235, 235)}}
+for _, th in ipairs(BtnColors) do
+    local cb = Make("TextButton", {BackgroundColor3 = Color3.fromRGB(24, 28, 25), Text = th[1], TextColor3 = th[2], Font = Enum.Font.GothamBlack, TextSize = 9, ZIndex = 52}, grid)
+    Make("UICorner", {CornerRadius = UDim.new(0, 6)}, cb)
+    cb.MouseButton1Click:Connect(function()
+        if curEdit then
+            curEdit.customCol = th[2]
+            curEdit.st.Color, curEdit.lbl.TextColor3 = th[2], th[2]
+        end
+    end)
+end
+
+local function updEp(x)
+    if not curEdit then return end
+    local pct = math.clamp((x - epBar.AbsolutePosition.X) / epBar.AbsoluteSize.X, 0, 1)
+    local px = math.floor(48 + 64 * pct)
+    epFill.Size, epSizeLbl.Text, curEdit.b.Size = UDim2.new(pct, 0, 1, 0), "Button Size: " .. px .. "px", UDim2.new(0, px, 0, px)
+    if curEdit.ico then curEdit.ico.Size = UDim2.new(0, px * 0.54, 0, px * 0.54) end
+end
+epHit.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then epDrag = true updEp(i.Position.X) end end)
+UIS.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then epDrag = false end end)
+UIS.InputChanged:Connect(function(i) if epDrag and i.UserInputType == Enum.UserInputType.MouseMovement then updEp(i.Position.X) end end)
+epLock.MouseButton1Click:Connect(function() if curEdit then curEdit.lock = not curEdit.lock epLock.Text = curEdit.lock and "Unlock" or "Lock" end end)
+epReset.MouseButton1Click:Connect(function()
+    if not curEdit then return end
+    curEdit.customCol = nil
+    curEdit.st.Color, curEdit.lbl.TextColor3 = Theme.Bright, Theme.Bright
+    if curEdit.ico then curEdit.ico.Size = UDim2.new(0, curEdit.sz * 0.54, 0, curEdit.sz * 0.54) end
+    curEdit.b.Size, curEdit.b.Position, curEdit.lock, epLock.Text = UDim2.new(0, curEdit.sz, 0, curEdit.sz), curEdit.pos, false, "Lock"
+end)
+local FloatBtns, ShootIconObj = {}, nil
+local function FloatBtn(k, txt, iconId, pos, sz, cb)
+    if FloatBtns[k] then FloatBtns[k].b:Destroy() FloatBtns[k] = nil if k == "Shoot" then ShootIconObj = nil end end
+    if not cb then return end
+    local b = Make("TextButton", {Size = UDim2.new(0, sz, 0, sz), Position = pos, BackgroundColor3 = Color3.fromRGB(18, 22, 20), BackgroundTransparency = 0.35, Text = "", AutoButtonColor = false}, gui)
+    Make("UICorner", {CornerRadius = UDim.new(0, 16)}, b)
+    local st = Make("UIStroke", {Color = Theme.Bright, Thickness = 2.5, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, b)
+    local ico, lbl
+    if iconId then
+        ico = Make("ImageLabel", {Size = UDim2.new(0, sz * 0.54, 0, sz * 0.54), Position = UDim2.new(0.5, 0, 0.38, 0), AnchorPoint = Vector2.new(0.5, 0.5), BackgroundTransparency = 1, Image = ImgId(iconId)}, b)
+        lbl = Make("TextLabel", {Size = UDim2.new(1, 0, 0, 18), Position = UDim2.new(0, 0, 1, -21), BackgroundTransparency = 1, Text = txt, TextColor3 = Theme.Bright, Font = Enum.Font.GothamBlack, TextSize = 11}, b)
+        if k == "Shoot" then ShootIconObj = ico end
+    else
+        lbl = Make("TextLabel", {Size = UDim2.new(1, -6, 1, -6), Position = UDim2.new(0.5, 0, 0.5, 0), AnchorPoint = Vector2.new(0.5, 0.5), BackgroundTransparency = 1, Text = txt, TextColor3 = Theme.Bright, Font = Enum.Font.GothamBlack, TextSize = 11}, b)
+    end
+    local d = {b = b, st = st, ico = ico, lbl = lbl, pos = pos, sz = sz, lock = false, customCol = nil}
+    FloatBtns[k] = d
+    OnTheme(function() if not d.customCol and d.b and d.b.Parent then d.st.Color, d.lbl.TextColor3 = Theme.Bright, Theme.Bright end end)
+
+    local hold, mov, sp, sbp = false, false, nil, nil
+    b.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            hold, mov, sp, sbp = true, false, i.Position, b.Position
+            task.spawn(function()
+                local t = tick()
+                while hold and not mov do
+                    if tick() - t >= 1.5 then hold, curEdit, epTitle.Text, epSizeLbl.Text, epLock.Text, ep.Visible = false, d, txt:gsub("\n", " "), "Button Size: " .. b.AbsoluteSize.X .. "px", d.lock and "Unlock" or "Lock", true break end
+                    task.wait(0.05)
+                end
+            end)
+        end
+    end)
+    UIS.InputChanged:Connect(function(i)
+        if hold and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+            local dl = i.Position - sp
+            if dl.Magnitude > 8 then mov = true if not d.lock then b.Position = UDim2.new(sbp.X.Scale, sbp.X.Offset + dl.X, sbp.Y.Scale, sbp.Y.Offset + dl.Y) end end
+        end
+    end)
+    b.InputEnded:Connect(function(i) if (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then if hold and not mov then cb() end hold = false end end)
+end
+
+Section(pPlayer, "Movement & Protection")
+Slider(pPlayer, "WalkSpeed", "Character movement speed", 16, 60, 16, false, function(v) return v .. "" end, function(v) State.WalkSpeed = v local h = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid") if h then h.WalkSpeed = v end end)
+Slider(pPlayer, "JumpPower", "Character jump height", 50, 150, 50, false, function(v) return v .. "" end, function(v) State.JumpPower = v local h = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid") if h then h.UseJumpPower = true h.JumpPower = v end end)
+Toggle(pPlayer, "Speed Glitch (Jump)", "Boost speed while jumping", false, function(v) State.SpeedGlitch = v end)
+Toggle(pPlayer, "Anti-Fling", "Block exploiters from flinging you off map", false, function(v) State.AntiFling = v end)
+Section(pPlayer, "Gun Pickup")
+Toggle(pPlayer, "Auto Grab Gun", "Automatically grab dropped gun", false, function(v) State.AutoGrab = v end)
+BtnRow(pPlayer, "Grab Gun Now", "Teleport dropped gun to you [G]", "Grab", GrabGun)
+
+Section(pVisual, "Camera")
+Toggle(pVisual, "Stretch Screen", "Wide FOV view (105)", false, function(v) State.Stretch = v workspace.CurrentCamera.FieldOfView = v and 105 or State.DefFOV end)
+Section(pVisual, "Skybox Themes")
+for _, sk in ipairs({{"Default Sky", "Restore original map sky", nil}, {"Red Sky", "Crimson skybox theme", "129838179716069"}, {"Orange Sky", "Sunset orange skybox", "105989843625591"}, {"Yellow Sky", "Golden yellow skybox", "126037096844980"}, {"Green Sky", "Emerald green skybox", "133999663988963"}, {"Purple Sky", "Violet purple skybox", "122093055077431"}, {"Black Sky", "Dark void skybox", "74512794875847"}}) do
+    BtnRow(pVisual, sk[1], sk[2], "Apply", function() SetSky(sk[3]) end)
+end
+
+Section(pEsp, "Highlights")
+local Cols = {Murderer = Color3.fromRGB(235, 45, 45), Sheriff = Color3.fromRGB(45, 130, 255), Hero = Color3.fromRGB(255, 215, 0), Innocent = Color3.fromRGB(50, 210, 80)}
+local function ClearESP()
+    for _, p in ipairs(Players:GetPlayers()) do if p.Character and p.Character:FindFirstChild("CleanHL") then p.Character.CleanHL:Destroy() end end
+    local g = workspace:FindFirstChild("CleanGunHL", true) if g then g:Destroy() end
+end
+Toggle(pEsp, "Role & Gun ESP", "Highlight Murderer, Sheriff, Hero & Gun", true, function(v) State.ESP = v if not v then ClearESP() end end)
+
+Section(pCombat, "Silent Aim")
+Toggle(pCombat, "Silent Aim Enabled", "Murderer predictive aim on LMB", false, function(v) State.SilentAim = v end)
+Toggle(pCombat, "FOV Visible", "FOV ring on screen — only targets inside FOV", false, function(v) State.FOVVisible = v end)
+Slider(pCombat, "FOV Size", "Ring radius (px)", 30, 250, State.FOVSize, false, function(v) return v .. "px" end, function(v) State.FOVSize = v end)
+Toggle(pCombat, "Auto Ping Sync", "Automatically match prediction to your ping", true, function(v) State.AutoPing = v end)
+local setPred = Slider(pCombat, "Prediction", "Ping compensation factor", 0.0, 6.0, State.Prediction, true, function(v) return string.format("%.1f (%dms)", v, math.floor(v * 30)) end, function(v) State.Prediction = v end)
+Section(pCombat, "Shoot Button")
+Slider(pCombat, "Shoot Icon Spin Speed", "Rotation speed of SHOOT crosshair", 0, 360, State.ShootSpin, false, function(v) return v .. "°/s" end, function(v) State.ShootSpin = v end)
+Toggle(pCombat, "Show Shoot Murderer", "just button vistrela lol", false, function(v) FloatBtn("Shoot", "SHOOT", "119104410363989", UDim2.new(0.82, 0, 0.62, 0), 84, v and function() ShootMurderer(true, false) end or nil) end)
+Section(pCombat, "Bomb Jump & Utilities")
+Toggle(pCombat, "Show Bomb Jump Btn", "Floating button for Normal Bomb double-jump", false, function(v) FloatBtn("Bomb", "BOMB\nJUMP", nil, UDim2.new(0.84, 0, 0.45, 0), 66, v and function() DoBombJump(false) end or nil) end)
+Toggle(pCombat, "Show Golden Bomb Btn", "Floating button for Golden Bomb double-jump", false, function(v) FloatBtn("GoldBomb", "GOLD\nBOMB", nil, UDim2.new(0.75, 0, 0.45, 0), 66, v and function() DoBombJump(true) end or nil) end)
+Toggle(pCombat, "Show Grab Gun Btn", "Floating grab gun button", false, function(v) FloatBtn("Grab", "GRAB\nGUN", nil, UDim2.new(0.75, 0, 0.62, 0), 66, v and GrabGun or nil) end)
+Section(pCombat, "Fling")
+BtnRow(pCombat, "Fling Murderer", "Launch murderer off the map", "Fling", function() local m = FindRole("Murderer") if m then task.spawn(Fling, m) end end)
+BtnRow(pCombat, "Fling Sheriff", "Launch sheriff off the map", "Fling", function() local s = FindRole("Sheriff") if s then task.spawn(Fling, s) end end)
+
+Section(pSettings, "Menu Color Theme")
+for _, th in ipairs({{"Zelenka Green (Default)", "Classic emerald green style", Color3.fromRGB(25, 210, 95), Color3.fromRGB(50, 245, 125), Color3.fromRGB(18, 125, 55)}, {"Crimson Red", "Original RuzHub red style", Color3.fromRGB(220, 25, 45), Color3.fromRGB(255, 55, 75), Color3.fromRGB(145, 15, 30)}, {"Royal Purple", "Neon violet menu theme", Color3.fromRGB(155, 50, 240), Color3.fromRGB(190, 95, 255), Color3.fromRGB(95, 25, 155)}, {"Ocean Blue", "Electric blue menu theme", Color3.fromRGB(30, 125, 245), Color3.fromRGB(70, 165, 255), Color3.fromRGB(18, 75, 155)}, {"Sunset Orange", "Bright orange menu theme", Color3.fromRGB(240, 115, 20), Color3.fromRGB(255, 150, 55), Color3.fromRGB(150, 65, 10)}, {"Cyber Pink", "Hot pink menu theme", Color3.fromRGB(235, 65, 160), Color3.fromRGB(255, 110, 195), Color3.fromRGB(145, 30, 95)}, {"Gold Yellow", "Golden yellow menu theme", Color3.fromRGB(230, 190, 20), Color3.fromRGB(255, 220, 60), Color3.fromRGB(140, 110, 10)}}) do
+    BtnRow(pSettings, th[1], th[2], "Set", function() ApplyTheme(th[3], th[4], th[5]) end)
+end
+
+local fovRing = Make("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0), BackgroundTransparency = 1, Visible = false, ZIndex = 20}, gui)
+Make("UICorner", {CornerRadius = UDim.new(1, 0)}, fovRing)
+local fovStroke = Make("UIStroke", {Color = Theme.Bright, Thickness = 1.5}, fovRing)
+OnTheme(function() fovStroke.Color = Theme.Bright end)
+
+local hooked = {}
+local function Hook(t)
+    if t and t:IsA("Tool") and not hooked[t] and (t.Name == "Gun" or t.Name == "Revolver") then
+        hooked[t] = true
+        t.Activated:Connect(function() if State.SilentAim and gui and gui.Parent then ShootMurderer(false, true) end end)
+    end
+end
+local function Watch(c) if c then for _, i in ipairs(c:GetChildren()) do Hook(i) end c.ChildAdded:Connect(Hook) end end
+if LP.Character then Watch(LP.Character) end
+LP.CharacterAdded:Connect(Watch)
+
+UIS.InputBegan:Connect(function(i, gp)
+    if gp or not gui or not gui.Parent then return end
+    if i.KeyCode == Enum.KeyCode.G then GrabGun() elseif i.KeyCode == Enum.KeyCode.RightShift then ToggleMinimize(main.Visible) end
+end)
+
+Run.Heartbeat:Connect(function(dt)
+    if not gui or not gui.Parent then return end
+    fovRing.Visible = State.FOVVisible
+    if State.FOVVisible then fovRing.Size = UDim2.new(0, State.FOVSize * 2, 0, State.FOVSize * 2) end
+    if ShootIconObj and ShootIconObj.Parent then ShootIconObj.Rotation = (State.ShootSpin > 0) and ((ShootIconObj.Rotation + State.ShootSpin * dt) % 360) or 0 end
+    local c = LP.Character
+    local h, hrp = c and c:FindFirstChildOfClass("Humanoid"), c and c:FindFirstChild("HumanoidRootPart")
+    if h and State.SpeedGlitch then local st = h:GetState() h.WalkSpeed = (st == Enum.HumanoidStateType.Jumping or st == Enum.HumanoidStateType.Freefall) and 32 or State.WalkSpeed end
+    if State.AntiFling and hrp then
+        if hrp.AssemblyLinearVelocity.Magnitude > 140 then hrp.AssemblyLinearVelocity = Vector3.zero end
+        if hrp.AssemblyAngularVelocity.Magnitude > 80 then hrp.AssemblyAngularVelocity = Vector3.zero end
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP and p.Character then
+                local thrp = p.Character:FindFirstChild("HumanoidRootPart")
+                if thrp and thrp.AssemblyAngularVelocity.Magnitude > 50 then
+                    for _, part in ipairs(p.Character:GetDescendants()) do if part:IsA("BasePart") then part.CanCollide = false end end
+                end
+            end
+        end
+    end
+end)
+
+local hadGunDrop, hadMurderer = false, false
+task.spawn(function()
+    while gui and gui.Parent do
+        if State.AutoPing then local ok, ps = pcall(function() return LP:GetNetworkPing() end) if ok and type(ps) == "number" then setPred((ps * 1000) / 30) end end
+        local gd = workspace:FindFirstChild("GunDrop", true)
+        if gd and not hadGunDrop then hadGunDrop = true Notify("ZelenkaMMV", "Gun dropped on the map!") elseif not gd then hadGunDrop = false end
+        if State.AutoGrab and gd then GrabGun() end
+        local m = FindRole("Murderer")
+        if m then hadMurderer = true elseif hadMurderer then hadMurderer = false Notify("ZelenkaMMV", "lol ez") end
+        task.wait(0.35)
+    end
+end)
+
+task.spawn(function()
+    while gui and gui.Parent do
+        if State.ESP then
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= LP and p.Character then
+                    local h, hl = p.Character:FindFirstChildOfClass("Humanoid"), p.Character:FindFirstChild("CleanHL")
+                    if h and h.Health > 0 then
+                        local col = Cols[GetRole(p)] or Cols.Innocent
+                        if not hl then hl = Make("Highlight", {Name = "CleanHL", DepthMode = Enum.HighlightDepthMode.AlwaysOnTop, FillTransparency = 0.55}, p.Character) end
+                        hl.FillColor, hl.OutlineColor = col, col
+                    elseif hl then hl:Destroy() end
+                end
+            end
+            local gd = workspace:FindFirstChild("GunDrop", true)
+            if gd and not gd:FindFirstChild("CleanGunHL") then Make("Highlight", {Name = "CleanGunHL", FillColor = Color3.fromRGB(255, 215, 0), DepthMode = Enum.HighlightDepthMode.AlwaysOnTop}, gd) end
+        else ClearESP() end
+        task.wait(0.25)
+    end
+    ClearESP()
+end)
