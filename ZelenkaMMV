@@ -105,9 +105,13 @@ local function ShootMurderer(autoEquip, checkFOV)
     local hum, rem = m.Character:FindFirstChildOfClass("Humanoid"), gun:FindFirstChild("Shoot")
     if not torso or not hum or not rem then return end
 
-    local pr = State.Prediction
-    local targetPos = torso.Position + (torso.AssemblyLinearVelocity * Vector3.new(0.75, 0.5, 0.75) * (pr / 15)) + (hum.MoveDirection * pr)
     local rh = c:FindFirstChild("RightHand") or hrp
+    local dist = (torso.Position - rh.Position).Magnitude
+    -- Адаптивный множитель: вблизи (<20 st) до 1.35x, вдали (>80 st) плавно снижается до 0.55x
+    local distFactor = math.clamp(1.45 - (dist / 90), 0.55, 1.35)
+    local pr = State.Prediction * distFactor
+
+    local targetPos = torso.Position + (torso.AssemblyLinearVelocity * Vector3.new(0.75, 0.5, 0.75) * (pr / 15)) + (hum.MoveDirection * pr)
     pcall(function() rem:FireServer(CFrame.new(rh.Position), CFrame.new(targetPos)) end)
 end
 
@@ -648,7 +652,7 @@ Run.Heartbeat:Connect(function()
     if State.FOVVisible then fovRing.Size = UDim2.new(0, State.FOVSize * 2, 0, State.FOVSize * 2) end
     local c = LP.Character
     local h, hrp = c and c:FindFirstChildOfClass("Humanoid"), c and c:FindFirstChild("HumanoidRootPart")
-    if h and State.SpeedGlitch then local st = h:GetState() h.WalkSpeed = (st == Enum.HumanoidStateType.Jumping or st == Enum.HumanoidStateType.Freefall) and 32 or State.WalkSpeed end
+    if h and State.SpeedGlitch then local st = h:GetState() h.WalkSpeed = (st == Enum.HumanoidStateType.Jumping or st == Enum.HumanoidStateType.Freefall) and 50 or State.WalkSpeed end
     if State.AntiFling and hrp then
         if hrp.AssemblyLinearVelocity.Magnitude > 140 then hrp.AssemblyLinearVelocity = Vector3.zero end
         if hrp.AssemblyAngularVelocity.Magnitude > 80 then hrp.AssemblyAngularVelocity = Vector3.zero end
@@ -666,7 +670,7 @@ end)
 local hadGunDrop, hadMurderer = false, false
 task.spawn(function()
     while gui and gui.Parent do
-        if State.AutoPing then local ok, ps = pcall(function() return LP:GetNetworkPing() end) if ok and type(ps) == "number" then setPred((ps * 1000) / 30) end end
+        if State.AutoPing then local ok, ps = pcall(function() return LP:GetNetworkPing() end) if ok and type(ps) == "number" then setPred((ps * 1000) / 42) end end
         local gd = workspace:FindFirstChild("GunDrop", true)
         if gd and not hadGunDrop then hadGunDrop = true Notify("ZelenkaMMV", "Gun dropped on the map!") elseif not gd then hadGunDrop = false end
         if State.AutoGrab and gd then GrabGun() end
